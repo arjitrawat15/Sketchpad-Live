@@ -1,0 +1,11 @@
+/* This file is not used - see app/globals.css instead */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 220 10% 12%;
+    --foreground: 0 0% 95%;
+  }
+}
