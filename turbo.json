@@ -7,7 +7,10 @@
     "HTTP_PORT",
     "WEBSOCKET_PORT",
     "NODE_ENV",
-    "NEXT_PUBLIC_WS_URL"
+    "NEXT_PUBLIC_WS_URL",
+    "BCRYPT_ROUNDS",
+    "AI_SERVICE_URL",
+    "INTERNAL_API_KEY"
   ],
   "tasks": {
     "build": {

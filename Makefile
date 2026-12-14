@@ -1,54 +1,62 @@
-.PHONY: build-web build-backend build run run-web run-backend stop clean help network
-
-NETWORK_NAME=sketchpad-live-network
+.PHONY: build-web build-backend build-ai build run run-web run-backend run-ai stop clean help start
 
 help:
 	@echo "Available commands:"
-	@echo "  make build          - Build both frontend and backend images"
+	@echo "  make start          - Build images and start all services"
+	@echo "  make build          - Build frontend, backend, and AI service images"
 	@echo "  make build-web      - Build frontend image only"
 	@echo "  make build-backend  - Build backend image only"
-	@echo "  make run            - Run database, frontend and backend containers"
-	@echo "  make stop           - Stop all containers"
-	@echo "  make clean          - Remove containers and images"
-	@echo "  make start          - Build and run everything"
+	@echo "  make build-ai       - Build AI service image only"
+	@echo "  make run            - Run database, frontend, backend, and AI service containers"
+	@echo "  make stop           - Stop and remove all containers"
+	@echo "  make clean          - Remove containers, images, and network"
+	@echo "  make help           - Show all available commands"
 
-build: build-web build-backend
+build:
+	@echo "Building all service images..."
+	docker compose build
 
-start: build run 
+start: build run
 
 build-web:
 	@echo "Building frontend image..."
-	docker build --no-cache -f ./docker/web.dockerfile -t frontend .
+	docker compose build web
 
 build-backend:
 	@echo "Building backend image..."
-	docker build --no-cache -f ./docker/ws.dockerfile -t backend .
+	docker compose build ws
 
-network:
-	@docker network inspect $(NETWORK_NAME) >/dev/null 2>&1 || docker network create $(NETWORK_NAME)
+build-ai:
+	@echo "Building AI service image..."
+	docker compose build ai-service
 
-run: network
+run:
 	@echo "Starting database..."
-	@docker compose up -d
+	@docker compose up -d database
 	@echo "Waiting for database to be ready..."
 	@sleep 5
 	@echo "Running database migrations..."
-	@docker run --rm --network $(NETWORK_NAME) frontend pnpm --filter @repo/prisma db:push
-	@echo "Starting frontend container..."
-	@docker run -d -p 3000:3000 --env-file .env --name web --network $(NETWORK_NAME) frontend
-	@echo "Starting backend container..."
-	@docker run -d -p 8080:8080 --env-file .env --name ws --network $(NETWORK_NAME) backend
+	@docker compose run --rm --no-deps web pnpm --filter @repo/prisma db:push
+	@echo "Starting all services..."
+	@docker compose up -d
 	@echo "All services started!"
-	@echo "Frontend: http://localhost:3000"
-	@echo "Backend: http://localhost:8080"
+	@echo "Frontend:   http://localhost:3000"
+	@echo "WebSocket:  ws://localhost:8080"
+	@echo "AI Service: http://localhost:8000"
+
+run-web:
+	@docker compose up -d web
+
+run-backend:
+	@docker compose up -d ws
+
+run-ai:
+	@docker compose up -d ai-service
 
 stop:
 	@echo "Stopping containers..."
-	@docker stop web ws 2>/dev/null || true
-	@docker rm web ws 2>/dev/null || true
-	@docker compose down 2>/dev/null || true
+	@docker compose down
 
-clean: stop
-	@echo "Removing images..."
-	@docker rmi frontend backend 2>/dev/null || true
-	@docker network rm $(NETWORK_NAME) 2>/dev/null || true
+clean:
+	@echo "Stopping containers and removing built images..."
+	@docker compose down --rmi local
