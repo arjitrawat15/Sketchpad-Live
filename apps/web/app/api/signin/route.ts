@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@repo/prisma/client";
 import jwt from "jsonwebtoken";
 
+import { hashPassword, needsMigration, verifyPassword } from "@/lib/password";
+
 const SECRET_KEY = process.env.SECRET_KEY;
 
 export async function POST(request: NextRequest) {
@@ -22,7 +24,13 @@ export async function POST(request: NextRequest) {
     const user = await prisma.user.findUnique({
       where: {
         email: email,
-        password: password,
+      },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        photo: true,
+        password: true,
       },
     });
 
@@ -34,6 +42,26 @@ export async function POST(request: NextRequest) {
         },
         { status: 401 }
       );
+    }
+
+    const isPasswordValid = await verifyPassword(password, user.password);
+
+    if (!isPasswordValid) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid email or password",
+        },
+        { status: 401 }
+      );
+    }
+
+    if (needsMigration(user.password)) {
+      const hashedPassword = await hashPassword(password);
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { password: hashedPassword },
+      });
     }
 
     const token = jwt.sign({ email: user.email, id: user.id, name: user.name }, SECRET_KEY!);

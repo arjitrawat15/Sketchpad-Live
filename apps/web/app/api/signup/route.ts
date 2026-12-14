@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { prisma } from "@repo/prisma/client";
 
+import { hashPassword } from "@/lib/password";
+
 export async function POST(request: NextRequest) {
   try {
     const { email, password, name, photo } = await request.json();
@@ -32,14 +34,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const hashedPassword = await hashPassword(password);
+
     const newUser = await prisma.user.create({
       data: {
         email: email,
-        password: password,
+        password: hashedPassword,
         name: name,
         photo:
           photo ||
           "https://media.istockphoto.com/id/1495088043/vector/user-profile-icon-avatar-or-person-icon-profile-picture-portrait-symbol-default-portrait.jpg?s=612x612&w=0&k=20&c=dhV2p1JwmloBTOaGAtaA3AW1KSnjsdMt7-U_3EZElZ0=",
+      },
+      select: {
+        id: true,
+        email: true,
       },
     });
 
