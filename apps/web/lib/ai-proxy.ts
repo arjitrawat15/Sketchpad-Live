@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { isAuthError, verifyAuth } from "@/lib/auth-middleware";
+import { AuthUser, isAuthError, verifyAuth } from "@/lib/auth-middleware";
 
 const DEFAULT_AI_SERVICE_URL = "http://localhost:8000";
 const AI_PROXY_TIMEOUT_MS = 30_000;
@@ -89,13 +89,12 @@ export async function proxyAiHealth(): Promise<NextResponse> {
 }
 
 /**
- * Verifies the caller's Bearer JWT, validates the JSON body with Zod, and proxies to the AI service.
+ * Parses and validates a JSON request body after verifying Bearer JWT authentication.
  */
-export async function proxyAiPost<T>(
+export async function authenticateAndParseBody<T>(
   request: NextRequest,
-  targetPath: string,
   schema: SafeParseSchema<T>
-): Promise<NextResponse> {
+): Promise<{ user: AuthUser; data: T } | NextResponse> {
   const authResult = verifyAuth(request);
   if (isAuthError(authResult)) {
     return authResult;
@@ -119,6 +118,17 @@ export async function proxyAiPost<T>(
     );
   }
 
+  return { user: authResult, data: parsed.data };
+}
+
+/**
+ * Forwards an already-authenticated and validated JSON payload to the AI service.
+ */
+export async function forwardAuthenticatedAiPost(
+  user: AuthUser,
+  targetPath: string,
+  payload: unknown
+): Promise<NextResponse> {
   const internalApiKey = process.env.INTERNAL_API_KEY?.trim();
   if (!internalApiKey) {
     return NextResponse.json({ success: false, error: "AI service unavailable" }, { status: 503 });
@@ -129,11 +139,27 @@ export async function proxyAiPost<T>(
     headers: {
       "Content-Type": "application/json",
       "X-Internal-Token": internalApiKey,
-      "X-User-Id": authResult.id,
-      "X-User-Email": authResult.email,
+      "X-User-Id": user.id,
+      "X-User-Email": user.email,
     },
-    body: JSON.stringify(parsed.data),
+    body: JSON.stringify(payload),
   });
+}
+
+/**
+ * Verifies the caller's Bearer JWT, validates the JSON body with Zod, and proxies to the AI service.
+ */
+export async function proxyAiPost<T>(
+  request: NextRequest,
+  targetPath: string,
+  schema: SafeParseSchema<T>
+): Promise<NextResponse> {
+  const result = await authenticateAndParseBody(request, schema);
+  if (result instanceof NextResponse) {
+    return result;
+  }
+
+  return forwardAuthenticatedAiPost(result.user, targetPath, result.data);
 }
 
 /**

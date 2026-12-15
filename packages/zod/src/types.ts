@@ -39,3 +39,7 @@ export const SummarizeRoomSchema = z.object({
 export const SearchQuery = z.object({
   q: z.string().trim().min(1, "q query parameter is required"),
 });
+
+export const IndexRoomSchema = z.object({
+  roomId: z.string().trim().min(1, "roomId is required"),
+});

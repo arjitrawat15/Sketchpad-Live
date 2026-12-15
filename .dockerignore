@@ -24,6 +24,12 @@ coverage
 .DS_Store
 Thumbs.db
 
+# Python
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+
 # Docker files
 Dockerfile
 docker-compose*.yml

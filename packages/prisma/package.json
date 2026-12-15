@@ -7,7 +7,7 @@
   "scripts": {
     "build": "prisma generate && tsc -b",
     "db:generate": "prisma generate",
-    "db:push": "prisma db push",
+    "db:push": "prisma db execute --file prisma/sql/01-enable-pgvector.sql && prisma db push && prisma db execute --file prisma/sql/02-hnsw-index.sql",
     "db:migrate": "prisma migrate dev"
   },
   "exports": {

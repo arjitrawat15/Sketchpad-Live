@@ -18,13 +18,15 @@ model User {
 }
 
 model Room {
-  id        String   @id @default(uuid())
-  slug      String   @unique
-  createdAt DateTime @default(now())
-  adminId   String
-  admin     User     @relation(fields: [adminId], references: [id])
-  Chat      Chat[]
-  Shape     Shape[]
+  id             String           @id @default(uuid())
+  slug           String           @unique
+  createdAt      DateTime         @default(now())
+  adminId        String
+  admin          User             @relation(fields: [adminId], references: [id])
+  Chat           Chat[]
+  Shape          Shape[]
+  BoardSnapshot  BoardSnapshot[]
+  KnowledgeChunk KnowledgeChunk[]
 }
 
 model Chat {
@@ -45,4 +47,44 @@ model Shape {
   updatedAt DateTime @updatedAt
 
   @@index([roomId])
+}
+
+model BoardSnapshot {
+  id         String                      @id @default(uuid())
+  roomId     String
+  room       Room                        @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  imagePath  String
+  vlmCaption String?
+  embedding  Unsupported("vector(512)")?
+  capturedAt DateTime                    @default(now())
+
+  @@index([roomId])
+}
+
+model KnowledgeChunk {
+  id         String                      @id @default(uuid())
+  roomId     String
+  room       Room                        @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sourceType String // "snapshot" | "chat" | "shape_text"
+  sourceId   String
+  content    String
+  embedding  Unsupported("vector(384)")?
+  createdAt  DateTime                    @default(now())
+
+  @@unique([sourceType, sourceId])
+  @@index([roomId])
+}
+
+model AIInteraction {
+  id                String   @id @default(uuid())
+  roomId            String
+  userId            String
+  type              String // "ask" | "generate" | "summarize" | "cleanup" | "search"
+  prompt            String
+  response          String
+  retrievedChunkIds Json
+  createdAt         DateTime @default(now())
+
+  @@index([roomId])
+  @@index([userId])
 }

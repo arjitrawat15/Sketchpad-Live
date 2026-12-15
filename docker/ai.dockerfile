@@ -15,14 +15,22 @@ FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    MODEL_CACHE_DIR=/models \
+    HF_HOME=/models \
+    SENTENCE_TRANSFORMERS_HOME=/models \
     PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 
-RUN addgroup --system app && adduser --system --ingroup app appuser
+RUN addgroup --system app \
+    && adduser --system --ingroup app appuser \
+    && mkdir -p /models \
+    && chown -R appuser:app /models
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:app apps/ai-service/app ./app
+COPY --chown=appuser:app apps/ai-service/scripts ./scripts
 
 USER appuser
 
