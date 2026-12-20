@@ -37,7 +37,11 @@ export const SummarizeRoomSchema = z.object({
 });
 
 export const SearchQuery = z.object({
-  q: z.string().trim().min(1, "q query parameter is required"),
+  q: z
+    .string()
+    .trim()
+    .min(2, "Search query must be at least 2 characters")
+    .max(200, "Search query must be at most 200 characters"),
 });
 
 export const IndexRoomSchema = z.object({

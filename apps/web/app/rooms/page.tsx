@@ -5,6 +5,7 @@ import { useEffect, useState, useRef } from "react";
 
 import api from "@/lib/apt";
 
+import { RoomSearch } from "@/components/room-search";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -254,6 +255,18 @@ export default function RoomsPage() {
                   {isJoining ? "Joining..." : "Join Room"}
                 </Button>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card className="mt-6 border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
+            <CardContent className="space-y-3 p-6">
+              <div>
+                <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Search Your Rooms</h2>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Find rooms by chat messages or text shapes
+                </p>
+              </div>
+              <RoomSearch />
             </CardContent>
           </Card>
 

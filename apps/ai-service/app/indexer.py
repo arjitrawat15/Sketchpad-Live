@@ -116,12 +116,25 @@ def _collect_room_candidates(cur: Any, canonical_room_id: str) -> tuple[list[Chu
     return candidates, total
 
 
+def _fetch_existing_chunk_contents(cur: Any, canonical_room_id: str) -> dict[tuple[str, str], str]:
+    cur.execute(
+        """
+        SELECT "sourceType", "sourceId", content
+        FROM "KnowledgeChunk"
+        WHERE "roomId" = %s AND embedding IS NOT NULL
+        """,
+        (canonical_room_id,),
+    )
+    rows = cur.fetchall()
+    return {(str(row[0]), str(row[1])): str(row[2]) for row in rows}
+
+
 def index_room(
     room_id: str,
     conn: Any | None = None,
     embed_fn: Callable[[Sequence[str]], list[list[float]]] = embed,
 ) -> dict[str, int]:
-    """Read chat messages and text shapes for a room, embed them, and upsert into KnowledgeChunk."""
+    """Read chat messages and text shapes for a room, embed changed ones, and upsert into KnowledgeChunk."""
     if conn is None:
         with get_connection() as owned_conn:
             return index_room(room_id=room_id, conn=owned_conn, embed_fn=embed_fn)
@@ -131,39 +144,47 @@ def index_room(
         candidates, total = _collect_room_candidates(cur, canonical_room_id)
 
         if candidates:
-            vectors = embed_fn([candidate.content for candidate in candidates])
-            if len(vectors) != len(candidates):
-                raise RuntimeError("Embedding count mismatch")
-
-            upsert_sql = """
-                INSERT INTO "KnowledgeChunk" (
-                    id,
-                    "roomId",
-                    "sourceType",
-                    "sourceId",
-                    content,
-                    embedding,
-                    "createdAt"
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, NOW())
-                ON CONFLICT ("sourceType", "sourceId")
-                DO UPDATE SET
-                    "roomId" = EXCLUDED."roomId",
-                    content = EXCLUDED.content,
-                    embedding = EXCLUDED.embedding
-            """
-            params = [
-                (
-                    str(uuid.uuid4()),
-                    canonical_room_id,
-                    candidate.source_type,
-                    candidate.source_id,
-                    candidate.content,
-                    Vector(vector),
-                )
-                for candidate, vector in zip(candidates, vectors, strict=True)
+            existing_contents = _fetch_existing_chunk_contents(cur, canonical_room_id)
+            to_upsert = [
+                candidate
+                for candidate in candidates
+                if existing_contents.get((candidate.source_type, candidate.source_id)) != candidate.content
             ]
-            cur.executemany(upsert_sql, params)
+
+            if to_upsert:
+                vectors = embed_fn([candidate.content for candidate in to_upsert])
+                if len(vectors) != len(to_upsert):
+                    raise RuntimeError("Embedding count mismatch")
+
+                upsert_sql = """
+                    INSERT INTO "KnowledgeChunk" (
+                        id,
+                        "roomId",
+                        "sourceType",
+                        "sourceId",
+                        content,
+                        embedding,
+                        "createdAt"
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT ("sourceType", "sourceId")
+                    DO UPDATE SET
+                        "roomId" = EXCLUDED."roomId",
+                        content = EXCLUDED.content,
+                        embedding = EXCLUDED.embedding
+                """
+                params = [
+                    (
+                        str(uuid.uuid4()),
+                        canonical_room_id,
+                        candidate.source_type,
+                        candidate.source_id,
+                        candidate.content,
+                        Vector(vector),
+                    )
+                    for candidate, vector in zip(to_upsert, vectors, strict=True)
+                ]
+                cur.executemany(upsert_sql, params)
 
     conn.commit()
 

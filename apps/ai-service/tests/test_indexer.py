@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 os.environ.setdefault("INTERNAL_API_KEY", "test-internal-key")
 
-from app import embeddings  # noqa: E402
+from app import embeddings, llm  # noqa: E402
 from app.indexer import (  # noqa: E402
     RoomNotFoundError,
     extract_chat_text,
@@ -48,6 +48,13 @@ class FakeCursor:
                 (row["id"], row["data"])
                 for row in self.state["shapes"]
                 if row["roomId"] == room_id
+            ]
+        elif 'FROM "KnowledgeChunk"' in normalized:
+            room_id = params[0]
+            self._results = [
+                (chunk["sourceType"], chunk["sourceId"], chunk["content"])
+                for chunk in self.state["chunks"].values()
+                if chunk["roomId"] == room_id and chunk["embedding"] is not None
             ]
         else:
             self._results = []
@@ -152,6 +159,44 @@ def test_index_room_counts_and_upsert_idempotency() -> None:
     assert state["chunks"][("chat", "2")]["content"] == "Use PostgreSQL 16 with pgvector HNSW"
 
 
+def test_index_room_skips_reembedding_unchanged_chunks() -> None:
+    room_uuid = "22222222-2222-2222-2222-222222222222"
+    embed_calls: list[list[str]] = []
+
+    def tracking_embed(texts: list[str]) -> list[list[float]]:
+        embed_calls.append(list(texts))
+        return _fake_embed(texts)
+
+    state: dict[str, Any] = {
+        "rooms": {room_uuid: {"id": room_uuid, "slug": "CHEAP"}},
+        "chats": [
+            {"id": 10, "roomId": room_uuid, "message": "PostgreSQL stores room shapes"},
+        ],
+        "shapes": [
+            {"id": "txt_10", "roomId": room_uuid, "data": {"type": "text", "text": "WebSocket Server"}},
+        ],
+        "chunks": {},
+    }
+    conn = FakeConnection(state)
+
+    first = index_room(room_uuid, conn=conn, embed_fn=tracking_embed)
+    assert first == {"indexed": 2, "skipped": 0, "total": 2}
+    assert len(embed_calls) == 1
+    assert len(embed_calls[0]) == 2
+
+    # Re-run without changes: embed_fn should not be called at all.
+    second = index_room(room_uuid, conn=conn, embed_fn=tracking_embed)
+    assert second == {"indexed": 2, "skipped": 0, "total": 2}
+    assert len(embed_calls) == 1
+
+    # Change one chat message: only the changed item is embedded.
+    state["chats"][0]["message"] = "PostgreSQL 16 with pgvector stores room shapes"
+    third = index_room(room_uuid, conn=conn, embed_fn=tracking_embed)
+    assert third == {"indexed": 2, "skipped": 0, "total": 2}
+    assert len(embed_calls) == 2
+    assert embed_calls[1] == ["PostgreSQL 16 with pgvector stores room shapes"]
+
+
 def test_index_room_raises_when_room_missing() -> None:
     conn = FakeConnection({"rooms": {}, "chats": [], "shapes": [], "chunks": {}})
     try:
@@ -163,6 +208,7 @@ def test_index_room_raises_when_room_missing() -> None:
 
 def test_health_reports_model_loaded_without_loading_model(monkeypatch) -> None:
     monkeypatch.setattr(embeddings, "_model", None)
+    monkeypatch.setattr(llm, "_llm_reachable", None)
     client = TestClient(app)
     res = client.get("/health")
     assert res.status_code == 200
@@ -171,6 +217,7 @@ def test_health_reports_model_loaded_without_loading_model(monkeypatch) -> None:
         "service": "ai-service",
         "version": "0.1.0",
         "model_loaded": False,
+        "llm_reachable": None,
     }
     assert embeddings.is_model_loaded() is False
 

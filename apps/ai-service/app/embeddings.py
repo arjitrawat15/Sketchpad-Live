@@ -21,6 +21,11 @@ def is_model_loaded() -> bool:
     return _model is not None
 
 
+def warm_up_embeddings() -> None:
+    """Eagerly initialize the embedding model (intended for background warm-up)."""
+    _get_model()
+
+
 def _get_model() -> SentenceTransformer:
     global _model
     if _model is not None:

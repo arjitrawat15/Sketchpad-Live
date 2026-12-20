@@ -55,7 +55,14 @@ services:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       DATABASE_URL: ${DATABASE_URL:-postgresql://user:password@database:5432/db}
       MODEL_CACHE_DIR: ${MODEL_CACHE_DIR:-/models}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-120}
+      RAG_TOP_K: ${RAG_TOP_K:-5}
+      RAG_MIN_SIMILARITY: ${RAG_MIN_SIMILARITY:-0.25}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ai_models:/models
     depends_on:

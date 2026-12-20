@@ -4,6 +4,8 @@ import React, { useEffect, useRef, use, useState, useCallback } from "react";
 
 import { PanelLeftClose, PanelLeft, PanelRightClose, PanelRight, Users, MessageCircle } from "lucide-react";
 
+import { AiPanel } from "@/components/ai-panel";
+
 import { useAuth } from "@/hooks/use-auth";
 
 import {
@@ -631,6 +633,8 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
           </div>
         </div>
       )}
+
+      <AiPanel roomId={roomId} />
     </div>
   );
 }

@@ -21,6 +21,24 @@ class Settings(BaseSettings):
         default="sentence-transformers/all-MiniLM-L6-v2",
         validation_alias="EMBEDDING_MODEL_NAME",
     )
+    ollama_base_url: str = Field(
+        default="http://host.docker.internal:11434",
+        validation_alias="OLLAMA_BASE_URL",
+    )
+    ollama_model: str = Field(default="qwen2.5:1.5b", validation_alias="OLLAMA_MODEL")
+    ollama_timeout_seconds: int = Field(
+        default=120,
+        ge=1,
+        le=600,
+        validation_alias="OLLAMA_TIMEOUT_SECONDS",
+    )
+    rag_top_k: int = Field(default=5, ge=1, le=50, validation_alias="RAG_TOP_K")
+    rag_min_similarity: float = Field(
+        default=0.25,
+        ge=-1.0,
+        le=1.0,
+        validation_alias="RAG_MIN_SIMILARITY",
+    )
     log_level: str = Field(default="info", validation_alias="LOG_LEVEL")
     port: int = Field(default=8000, ge=1, le=65535, validation_alias="PORT")
 

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import time
@@ -5,9 +6,12 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
+import anyio
 from fastapi import FastAPI, Request, Response
 
 from app.config import get_settings
+from app.embeddings import warm_up_embeddings
+from app.llm import warm_up_llm
 from app.routers import ai, health
 
 
@@ -48,12 +52,25 @@ settings = get_settings()
 logger = configure_logging(settings.log_level)
 
 
+async def _background_warm_up() -> None:
+    try:
+        await anyio.to_thread.run_sync(warm_up_embeddings)
+    except Exception as exc:
+        logger.warning("Embedding warm-up failed (ignored): %s", exc)
+    await warm_up_llm()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     get_settings()
     logger.info("AI service started")
-    yield
-    logger.info("AI service shutting down")
+    warmup_task = asyncio.create_task(_background_warm_up())
+    try:
+        yield
+    finally:
+        if not warmup_task.done():
+            warmup_task.cancel()
+        logger.info("AI service shutting down")
 
 
 # CORS is intentionally disabled by default; only apps/web should proxy requests here.

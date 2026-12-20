@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { prisma } from "@repo/prisma/client";
+
 import { AuthUser, isAuthError, verifyAuth } from "@/lib/auth-middleware";
 
 const DEFAULT_AI_SERVICE_URL = "http://localhost:8000";
-const AI_PROXY_TIMEOUT_MS = 30_000;
+export const AI_PROXY_TIMEOUT_MS = 30_000;
+export const AI_ASK_TIMEOUT_MS = 120_000;
 
 export interface SafeParseSchema<T = unknown> {
   safeParse(input: unknown):
@@ -22,7 +25,7 @@ function getAiServiceBaseUrl(): string {
   return baseUrl.replace(/\/+$/, "");
 }
 
-function formatValidationMessage(issues: Array<{ path: PropertyKey[]; message: string }>): string {
+export function formatValidationMessage(issues: Array<{ path: PropertyKey[]; message: string }>): string {
   if (issues.length === 0) {
     return "Invalid request input";
   }
@@ -35,11 +38,11 @@ function formatValidationMessage(issues: Array<{ path: PropertyKey[]; message: s
     .join("; ");
 }
 
-async function fetchAiService(
+async function fetchAiServiceRaw(
   targetPath: string,
   init: RequestInit,
   timeoutMs = AI_PROXY_TIMEOUT_MS
-): Promise<NextResponse> {
+): Promise<{ ok: true; status: number; data: unknown } | { ok: false; response: NextResponse }> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -54,27 +57,54 @@ async function fetchAiService(
     const contentType = response.headers.get("content-type") ?? "";
     if (contentType.includes("application/json")) {
       const body: unknown = await response.json();
-      return NextResponse.json(body, { status: response.status });
+      if (response.ok) {
+        return { ok: true, status: response.status, data: body };
+      }
+      return { ok: false, response: NextResponse.json(body, { status: response.status }) };
     }
 
     const text = await response.text();
     if (response.ok) {
-      return NextResponse.json({ success: true, data: text }, { status: response.status });
+      return { ok: true, status: response.status, data: { success: true, data: text } };
     }
 
-    return NextResponse.json(
-      { success: false, error: "Upstream AI service returned an unexpected response" },
-      { status: response.status }
-    );
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { success: false, error: "Upstream AI service returned an unexpected response" },
+        { status: response.status }
+      ),
+    };
   } catch (error: unknown) {
     if (error instanceof Error && error.name === "AbortError") {
-      return NextResponse.json({ success: false, error: "AI service request timed out" }, { status: 504 });
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { success: false, error: "AI service request timed out" },
+          { status: 504 }
+        ),
+      };
     }
 
-    return NextResponse.json({ success: false, error: "AI service unavailable" }, { status: 503 });
+    return {
+      ok: false,
+      response: NextResponse.json({ success: false, error: "AI service unavailable" }, { status: 503 }),
+    };
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+async function fetchAiService(
+  targetPath: string,
+  init: RequestInit,
+  timeoutMs = AI_PROXY_TIMEOUT_MS
+): Promise<NextResponse> {
+  const result = await fetchAiServiceRaw(targetPath, init, timeoutMs);
+  if (!result.ok) {
+    return result.response;
+  }
+  return NextResponse.json(result.data, { status: result.status });
 }
 
 /**
@@ -122,28 +152,83 @@ export async function authenticateAndParseBody<T>(
 }
 
 /**
+ * Verifies a room exists by id or slug and returns its canonical UUID.
+ */
+export async function resolveExistingRoomId(roomIdOrSlug: string): Promise<string | NextResponse> {
+  try {
+    const room = await prisma.room.findFirst({
+      where: {
+        OR: [{ id: roomIdOrSlug }, { slug: roomIdOrSlug }],
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!room) {
+      return NextResponse.json({ success: false, error: "Room not found" }, { status: 404 });
+    }
+
+    return room.id;
+  } catch (error) {
+    console.error("Room lookup error:", error);
+    return NextResponse.json({ success: false, error: "Failed to verify room" }, { status: 500 });
+  }
+}
+
+/**
+ * Calls the AI service with an authenticated user's headers and returns parsed JSON or an error response.
+ */
+export async function callAiServiceJson<T>(
+  user: AuthUser,
+  targetPath: string,
+  payload: unknown,
+  timeoutMs = AI_PROXY_TIMEOUT_MS
+): Promise<{ ok: true; status: number; data: T } | { ok: false; response: NextResponse }> {
+  const internalApiKey = process.env.INTERNAL_API_KEY?.trim();
+  if (!internalApiKey) {
+    return {
+      ok: false,
+      response: NextResponse.json({ success: false, error: "AI service unavailable" }, { status: 503 }),
+    };
+  }
+
+  const result = await fetchAiServiceRaw(
+    targetPath,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Token": internalApiKey,
+        "X-User-Id": user.id,
+        "X-User-Email": user.email,
+      },
+      body: JSON.stringify(payload),
+    },
+    timeoutMs
+  );
+
+  if (!result.ok) {
+    return result;
+  }
+
+  return { ok: true, status: result.status, data: result.data as T };
+}
+
+/**
  * Forwards an already-authenticated and validated JSON payload to the AI service.
  */
 export async function forwardAuthenticatedAiPost(
   user: AuthUser,
   targetPath: string,
-  payload: unknown
+  payload: unknown,
+  timeoutMs = AI_PROXY_TIMEOUT_MS
 ): Promise<NextResponse> {
-  const internalApiKey = process.env.INTERNAL_API_KEY?.trim();
-  if (!internalApiKey) {
-    return NextResponse.json({ success: false, error: "AI service unavailable" }, { status: 503 });
+  const result = await callAiServiceJson(user, targetPath, payload, timeoutMs);
+  if (!result.ok) {
+    return result.response;
   }
-
-  return fetchAiService(targetPath, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Internal-Token": internalApiKey,
-      "X-User-Id": user.id,
-      "X-User-Email": user.email,
-    },
-    body: JSON.stringify(payload),
-  });
+  return NextResponse.json(result.data, { status: result.status });
 }
 
 /**
@@ -152,55 +237,13 @@ export async function forwardAuthenticatedAiPost(
 export async function proxyAiPost<T>(
   request: NextRequest,
   targetPath: string,
-  schema: SafeParseSchema<T>
+  schema: SafeParseSchema<T>,
+  timeoutMs = AI_PROXY_TIMEOUT_MS
 ): Promise<NextResponse> {
   const result = await authenticateAndParseBody(request, schema);
   if (result instanceof NextResponse) {
     return result;
   }
 
-  return forwardAuthenticatedAiPost(result.user, targetPath, result.data);
-}
-
-/**
- * Verifies the caller's Bearer JWT, validates query parameters with Zod, and proxies GET to the AI service.
- */
-export async function proxyAiGet<T extends Record<string, string>>(
-  request: NextRequest,
-  targetPath: string,
-  schema: SafeParseSchema<T>
-): Promise<NextResponse> {
-  const authResult = verifyAuth(request);
-  if (isAuthError(authResult)) {
-    return authResult;
-  }
-
-  const queryObject = Object.fromEntries(request.nextUrl.searchParams.entries());
-  const parsed = schema.safeParse(queryObject);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: formatValidationMessage(parsed.error.issues),
-      },
-      { status: 400 }
-    );
-  }
-
-  const internalApiKey = process.env.INTERNAL_API_KEY?.trim();
-  if (!internalApiKey) {
-    return NextResponse.json({ success: false, error: "AI service unavailable" }, { status: 503 });
-  }
-
-  const queryString = new URLSearchParams(parsed.data).toString();
-  const pathWithQuery = queryString ? `${targetPath}?${queryString}` : targetPath;
-
-  return fetchAiService(pathWithQuery, {
-    method: "GET",
-    headers: {
-      "X-Internal-Token": internalApiKey,
-      "X-User-Id": authResult.id,
-      "X-User-Email": authResult.email,
-    },
-  });
+  return forwardAuthenticatedAiPost(result.user, targetPath, result.data, timeoutMs);
 }
