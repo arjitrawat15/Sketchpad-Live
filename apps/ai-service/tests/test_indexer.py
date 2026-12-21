@@ -31,6 +31,23 @@ class FakeCursor:
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         normalized = " ".join(sql.split())
+        if 'DELETE FROM "KnowledgeChunk"' in normalized:
+            room_id = params[0]
+            if 'NOT ("sourceId" = ANY(%s))' in normalized:
+                keep_ids = set(params[1])
+                self.state["chunks"] = {
+                    k: v
+                    for k, v in self.state["chunks"].items()
+                    if not (v["roomId"] == room_id and v["sourceType"] == "board" and v["sourceId"] not in keep_ids)
+                }
+            else:
+                self.state["chunks"] = {
+                    k: v
+                    for k, v in self.state["chunks"].items()
+                    if not (v["roomId"] == room_id and v["sourceType"] == "board")
+                }
+            self._results = []
+            return
         if 'FROM "Room"' in normalized:
             target = params[0]
             room = self.state["rooms"].get(target)
@@ -146,15 +163,16 @@ def test_index_room_counts_and_upsert_idempotency() -> None:
 
     first = index_room(room_uuid, conn=conn, embed_fn=_fake_embed)
     assert conn.committed is True
-    assert first == {"indexed": 3, "skipped": 3, "total": 6}
-    assert len(state["chunks"]) == 3
+    # 1 valid chat + 2 valid text shapes + 1 board description chunk = 4 indexed; 3 skipped (short chat, rect, short text)
+    assert first == {"indexed": 4, "skipped": 3, "total": 7}
+    assert len(state["chunks"]) == 4
     original_ids = {k: v["id"] for k, v in state["chunks"].items()}
 
-    # Update one chat message and re-run: count of chunks must remain 3 (idempotent upsert).
+    # Update one chat message and re-run: count of chunks must remain 4 (idempotent upsert).
     state["chats"][1]["message"] = "Use PostgreSQL 16 with pgvector HNSW"
     second = index_room(room_uuid, conn=conn, embed_fn=_fake_embed)
-    assert second == {"indexed": 3, "skipped": 3, "total": 6}
-    assert len(state["chunks"]) == 3
+    assert second == {"indexed": 4, "skipped": 3, "total": 7}
+    assert len(state["chunks"]) == 4
     assert {k: v["id"] for k, v in state["chunks"].items()} == original_ids
     assert state["chunks"][("chat", "2")]["content"] == "Use PostgreSQL 16 with pgvector HNSW"
 
@@ -180,19 +198,19 @@ def test_index_room_skips_reembedding_unchanged_chunks() -> None:
     conn = FakeConnection(state)
 
     first = index_room(room_uuid, conn=conn, embed_fn=tracking_embed)
-    assert first == {"indexed": 2, "skipped": 0, "total": 2}
+    assert first == {"indexed": 3, "skipped": 0, "total": 3}
     assert len(embed_calls) == 1
-    assert len(embed_calls[0]) == 2
+    assert len(embed_calls[0]) == 3
 
     # Re-run without changes: embed_fn should not be called at all.
     second = index_room(room_uuid, conn=conn, embed_fn=tracking_embed)
-    assert second == {"indexed": 2, "skipped": 0, "total": 2}
+    assert second == {"indexed": 3, "skipped": 0, "total": 3}
     assert len(embed_calls) == 1
 
     # Change one chat message: only the changed item is embedded.
     state["chats"][0]["message"] = "PostgreSQL 16 with pgvector stores room shapes"
     third = index_room(room_uuid, conn=conn, embed_fn=tracking_embed)
-    assert third == {"indexed": 2, "skipped": 0, "total": 2}
+    assert third == {"indexed": 3, "skipped": 0, "total": 3}
     assert len(embed_calls) == 2
     assert embed_calls[1] == ["PostgreSQL 16 with pgvector stores room shapes"]
 

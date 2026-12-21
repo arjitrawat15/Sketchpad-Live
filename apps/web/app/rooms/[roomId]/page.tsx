@@ -5,8 +5,10 @@ import React, { useEffect, useRef, use, useState, useCallback } from "react";
 import { PanelLeftClose, PanelLeft, PanelRightClose, PanelRight, Users, MessageCircle } from "lucide-react";
 
 import { AiPanel } from "@/components/ai-panel";
+import { LiveSummaryBar } from "@/components/live-summary-bar";
 
 import { useAuth } from "@/hooks/use-auth";
+import { useLiveSummary } from "@/hooks/use-live-summary";
 
 import {
   Toolbar,
@@ -40,6 +42,8 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
   const [showChat, setShowChat] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+  const liveSummary = useLiveSummary(roomId);
 
   const {
     canvasState,
@@ -542,7 +546,10 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
       </div>
 
       {showPresence && (
-        <div className="pointer-events-none absolute right-4 top-20 z-10">
+        <div
+          className={`pointer-events-none absolute top-20 z-10 transition-all duration-200 ${
+            isAiPanelOpen ? "right-4 min-[900px]:right-[396px]" : "right-4"
+          }`}>
           <div className="bg-canvas-toolbar border-canvas-border text-canvas-foreground pointer-events-auto w-56 rounded-xl border shadow-xl">
             <div className="border-canvas-border flex items-center justify-between border-b px-4 py-3">
               <span className="text-sm font-semibold">People</span>
@@ -618,7 +625,9 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
 
       {showChat && (
         <div
-          className="pointer-events-none absolute right-4 z-10"
+          className={`pointer-events-none absolute z-10 transition-all duration-200 ${
+            isAiPanelOpen ? "right-4 min-[900px]:right-[396px]" : "right-4"
+          }`}
           style={{ top: showPresence ? "340px" : "80px" }}>
           <div className="pointer-events-auto">
             <ChatSidebar
@@ -634,7 +643,17 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
         </div>
       )}
 
-      <AiPanel roomId={roomId} />
+      <LiveSummaryBar
+        liveSummary={liveSummary}
+        isPanelOpen={isAiPanelOpen}
+        onTogglePanel={() => setIsAiPanelOpen((prev) => !prev)}
+      />
+      <AiPanel
+        roomId={roomId}
+        isOpen={isAiPanelOpen}
+        onClose={() => setIsAiPanelOpen(false)}
+        liveSummary={liveSummary}
+      />
     </div>
   );
 }

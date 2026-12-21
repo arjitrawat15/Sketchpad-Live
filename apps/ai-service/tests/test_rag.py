@@ -44,6 +44,9 @@ class FakeRagCursor:
             self._results = []
             return
 
+        if 'DELETE FROM "KnowledgeChunk"' in normalized:
+            self._results = []
+            return
         if 'FROM "Room"' in normalized:
             target = params[0]
             room = self.state["rooms"].get(target)
@@ -51,7 +54,28 @@ class FakeRagCursor:
         elif 'FROM "Chat"' in normalized:
             self._results = []
         elif 'FROM "Shape"' in normalized:
-            self._results = []
+            room_id = params[0]
+            self._results = [
+                (row["id"], row["data"])
+                for row in self.state.get("shapes", [])
+                if row["roomId"] == room_id
+            ]
+        elif 'FROM "KnowledgeChunk"' in normalized and '"sourceType" = \'board\'' in normalized:
+            room_id = params[1]
+            matches = [
+                (
+                    chunk["id"],
+                    chunk["roomId"],
+                    chunk["sourceType"],
+                    chunk["sourceId"],
+                    chunk["content"],
+                    chunk["similarity"],
+                )
+                for chunk in self.state["chunks"]
+                if chunk["roomId"] == room_id and chunk["sourceType"] == "board"
+            ]
+            matches.sort(key=lambda item: item[3])
+            self._results = matches
         elif 'FROM "KnowledgeChunk"' in normalized and 'WHERE "roomId" = ANY(%s)' in normalized:
             allowed_room_ids = set(params[1])
             min_sim = float(params[3])

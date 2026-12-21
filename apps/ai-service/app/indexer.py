@@ -8,6 +8,7 @@ from typing import Any
 
 from pgvector import Vector
 
+from app.board_describer import describe_board, split_board_chunks
 from app.db import get_connection
 from app.embeddings import embed
 
@@ -75,7 +76,10 @@ def _resolve_room_id(cur: Any, room_id: str) -> str:
     return str(row[0])
 
 
-def _collect_room_candidates(cur: Any, canonical_room_id: str) -> tuple[list[ChunkCandidate], int]:
+def _collect_room_candidates(
+    cur: Any,
+    canonical_room_id: str,
+) -> tuple[list[ChunkCandidate], int, list[str]]:
     cur.execute(
         'SELECT id, message FROM "Chat" WHERE "roomId" = %s ORDER BY id ASC',
         (canonical_room_id,),
@@ -112,8 +116,24 @@ def _collect_room_candidates(cur: Any, canonical_room_id: str) -> tuple[list[Chu
                 )
             )
 
-    total = len(chat_rows) + len(shape_rows)
-    return candidates, total
+    skipped = (len(chat_rows) + len(shape_rows)) - len(candidates)
+
+    active_board_ids: list[str] = []
+    if shape_rows:
+        board_description = describe_board([shape_data for _, shape_data in shape_rows])
+        board_chunks = split_board_chunks(board_description)
+        for idx, chunk_text in enumerate(board_chunks):
+            board_source_id = f"{canonical_room_id}:{idx}"
+            active_board_ids.append(board_source_id)
+            candidates.append(
+                ChunkCandidate(
+                    source_type="board",
+                    source_id=board_source_id,
+                    content=chunk_text,
+                )
+            )
+
+    return candidates, skipped, active_board_ids
 
 
 def _fetch_existing_chunk_contents(cur: Any, canonical_room_id: str) -> dict[tuple[str, str], str]:
@@ -129,19 +149,46 @@ def _fetch_existing_chunk_contents(cur: Any, canonical_room_id: str) -> dict[tup
     return {(str(row[0]), str(row[1])): str(row[2]) for row in rows}
 
 
+def _delete_stale_board_chunks(
+    cur: Any,
+    canonical_room_id: str,
+    active_board_ids: list[str],
+) -> None:
+    if active_board_ids:
+        cur.execute(
+            """
+            DELETE FROM "KnowledgeChunk"
+            WHERE "roomId" = %s
+              AND "sourceType" = 'board'
+              AND NOT ("sourceId" = ANY(%s))
+            """,
+            (canonical_room_id, active_board_ids),
+        )
+    else:
+        cur.execute(
+            """
+            DELETE FROM "KnowledgeChunk"
+            WHERE "roomId" = %s
+              AND "sourceType" = 'board'
+            """,
+            (canonical_room_id,),
+        )
+
+
 def index_room(
     room_id: str,
     conn: Any | None = None,
     embed_fn: Callable[[Sequence[str]], list[list[float]]] = embed,
 ) -> dict[str, int]:
-    """Read chat messages and text shapes for a room, embed changed ones, and upsert into KnowledgeChunk."""
+    """Read chat messages, text shapes, and drawn board descriptions, embed changed ones, and upsert."""
     if conn is None:
         with get_connection() as owned_conn:
             return index_room(room_id=room_id, conn=owned_conn, embed_fn=embed_fn)
 
     with conn.cursor() as cur:
         canonical_room_id = _resolve_room_id(cur, room_id)
-        candidates, total = _collect_room_candidates(cur, canonical_room_id)
+        candidates, skipped, active_board_ids = _collect_room_candidates(cur, canonical_room_id)
+        _delete_stale_board_chunks(cur, canonical_room_id, active_board_ids)
 
         if candidates:
             existing_contents = _fetch_existing_chunk_contents(cur, canonical_room_id)
@@ -189,7 +236,7 @@ def index_room(
     conn.commit()
 
     indexed = len(candidates)
-    skipped = total - indexed
+    total = indexed + skipped
     return {
         "indexed": indexed,
         "skipped": skipped,

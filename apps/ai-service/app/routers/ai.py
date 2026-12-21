@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.embeddings import embed
 from app.indexer import RoomNotFoundError, debug_search, index_room
+from app.live_summary import get_live_summary
 from app.llm import LLMTimeout, LLMUnavailable
 from app.rag import answer_question, search_rooms
 from app.security import verify_internal_token
@@ -81,6 +82,18 @@ class SearchRequest(BaseModel):
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("query must not be blank")
+        return cleaned
+
+
+class LiveSummaryRequest(BaseModel):
+    roomId: str = Field(..., min_length=1)
+
+    @field_validator("roomId")
+    @classmethod
+    def validate_room_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("roomId must not be blank")
         return cleaned
 
 
@@ -176,6 +189,18 @@ def search_route(
         user_id=user_id,
     )
     return {"results": results}
+
+
+@router.post("/live-summary")
+async def live_summary_route(payload: LiveSummaryRequest) -> dict[str, str]:
+    """Return a cached or deterministic basic summary and asynchronously polish via Ollama."""
+    try:
+        return await get_live_summary(payload.roomId)
+    except RoomNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
 
 
 @router.post("/generate-diagram")
