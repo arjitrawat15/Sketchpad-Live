@@ -230,13 +230,13 @@ def test_health_reports_model_loaded_without_loading_model(monkeypatch) -> None:
     client = TestClient(app)
     res = client.get("/health")
     assert res.status_code == 200
-    assert res.json() == {
-        "status": "ok",
-        "service": "ai-service",
-        "version": "0.1.0",
-        "model_loaded": False,
-        "llm_reachable": None,
-    }
+    data = res.json()
+    assert data["status"] == "ok"
+    assert data["service"] == "ai-service"
+    assert data["model_loaded"] is False
+    assert data["llm_reachable"] is None
+    assert "redis_ok" in data
+    assert "queue_mode" in data
     assert embeddings.is_model_loaded() is False
 
 

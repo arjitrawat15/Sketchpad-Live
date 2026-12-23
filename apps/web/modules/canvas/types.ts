@@ -141,7 +141,9 @@ export interface DrawMessage {
     | "drawing_end"
     | "error"
     | "init"
-    | "chat";
+    | "chat"
+    | "ai_status"
+    | "ai_generate_result";
   roomId: string;
   payload: {
     shape?: Shape;
@@ -153,6 +155,12 @@ export interface DrawMessage {
     user?: ConnectedUser;
     userId?: string;
     chatMessage?: ChatMessagePayload;
+    // AI notification fields
+    state?: string;
+    kind?: string;
+    userName?: string;
+    count?: number;
+    roomId?: string;
   };
 }
 

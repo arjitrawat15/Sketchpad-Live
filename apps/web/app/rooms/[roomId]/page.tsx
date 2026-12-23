@@ -43,6 +43,7 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+  const [aiToast, setAiToast] = useState<string | null>(null);
   const liveSummary = useLiveSummary(roomId);
 
   const {
@@ -208,6 +209,25 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
               }
             }
             break;
+          case "ai_status": {
+            const who = message.payload.userName || message.name || "Someone";
+            const kind = message.payload.kind === "generate" ? "diagram" : "summary";
+            if (message.payload.state === "started") {
+              setAiToast(`${who} is generating a ${kind}...`);
+            } else if (message.payload.state === "done") {
+              setAiToast(null);
+            } else if (message.payload.state === "error") {
+              setAiToast(null);
+            }
+            break;
+          }
+          case "ai_generate_result": {
+            const who = message.name || "Someone";
+            const count = message.payload.count || 0;
+            setAiToast(`${who} added an AI diagram (${count} shapes)`);
+            setTimeout(() => setAiToast(null), 4000);
+            break;
+          }
         }
       } catch (error) {
         console.error("Error parsing message:", error);
@@ -643,6 +663,14 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
         </div>
       )}
 
+      {aiToast && (
+        <div className="pointer-events-none absolute left-1/2 top-20 z-50 -translate-x-1/2">
+          <div className="animate-in fade-in slide-in-from-top-2 pointer-events-auto rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-700 shadow-lg dark:border-blue-800 dark:bg-blue-950/80 dark:text-blue-300">
+            {aiToast}
+          </div>
+        </div>
+      )}
+
       <LiveSummaryBar
         liveSummary={liveSummary}
         isPanelOpen={isAiPanelOpen}
@@ -653,6 +681,12 @@ export default function DrawingRoom({ params }: { params: Promise<{ roomId: stri
         isOpen={isAiPanelOpen}
         onClose={() => setIsAiPanelOpen(false)}
         liveSummary={liveSummary}
+        onAddAiShapes={(shapes) => {
+          (shapes as Shape[]).forEach((shape) => handleAddShape(shape));
+        }}
+        selectedShapeIds={canvasState.selectedIds}
+        socketRef={socketRef}
+        userName={user?.name || "Anonymous"}
       />
     </div>
   );

@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request, Response
 
 from app.config import get_settings
 from app.embeddings import warm_up_embeddings
+from app.jobs import close_redis, init_redis, start_worker, stop_worker
 from app.llm import warm_up_llm
 from app.routers import ai, health
 
@@ -64,12 +65,16 @@ async def _background_warm_up() -> None:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     get_settings()
     logger.info("AI service started")
+    await init_redis()
+    await start_worker()
     warmup_task = asyncio.create_task(_background_warm_up())
     try:
         yield
     finally:
         if not warmup_task.done():
             warmup_task.cancel()
+        await stop_worker()
+        await close_redis()
         logger.info("AI service shutting down")
 
 

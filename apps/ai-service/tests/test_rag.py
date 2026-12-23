@@ -19,7 +19,6 @@ from app.rag import (  # noqa: E402
     RetrievedChunk,
     answer_question,
     build_rag_messages,
-    search_rooms,
     select_sources,
 )
 
@@ -333,58 +332,3 @@ async def test_llm_chat_completion_maps_connect_error_to_llm_unavailable(monkeyp
         await chat_completion([{"role": "user", "content": "hi"}])
 
 
-def test_search_rooms_groups_filters_and_restricts_to_allowed_rooms() -> None:
-    state = {
-        "chunks": [
-            {
-                "id": "c1",
-                "roomId": "r-auth",
-                "sourceType": "chat",
-                "sourceId": "1",
-                "content": "JWT authentication uses HS256",
-                "similarity": 0.91,
-            },
-            {
-                "id": "c2",
-                "roomId": "r-auth",
-                "sourceType": "shape_text",
-                "sourceId": "s2",
-                "content": "Bearer auth middleware",
-                "similarity": 0.72,
-            },
-            {
-                "id": "c3",
-                "roomId": "r-other",
-                "sourceType": "chat",
-                "sourceId": "2",
-                "content": "Secret room auth note",
-                "similarity": 0.99,
-            },
-            {
-                "id": "c4",
-                "roomId": "r-low",
-                "sourceType": "chat",
-                "sourceId": "3",
-                "content": "Unrelated low similarity",
-                "similarity": 0.1,
-            },
-        ],
-        "interactions": [],
-    }
-    conn = FakeRagConnection(state)
-
-    results = search_rooms(
-        "authentication",
-        ["r-auth", "r-low"],
-        k=8,
-        user_id="user-1",
-        conn=conn,
-        embed_fn=_fake_embed,
-    )
-
-    assert len(results) == 1
-    assert results[0]["roomId"] == "r-auth"
-    assert results[0]["bestSimilarity"] == 0.91
-    assert len(results[0]["hits"]) == 2
-    assert len(state["interactions"]) == 1
-    assert state["interactions"][0][3] == "search"

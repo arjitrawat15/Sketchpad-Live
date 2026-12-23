@@ -8,3 +8,4 @@ sentence-transformers==4.1.0
 psycopg[binary]==3.3.10
 pgvector==0.5.1
 numpy==1.26.4
+redis==5.2.1

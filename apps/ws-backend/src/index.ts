@@ -91,14 +91,50 @@ console.log(`🔄 Self-ping enabled every ${SELF_PING_INTERVAL / 60000} minutes 
 interface MessageType {
   name: string;
   photo?: string;
-  type: "join" | "draw" | "update" | "delete" | "clear" | "drawing_start" | "drawing_end" | "chat";
+  type:
+    | "join"
+    | "draw"
+    | "update"
+    | "delete"
+    | "clear"
+    | "drawing_start"
+    | "drawing_end"
+    | "chat"
+    | "ai_status"
+    | "ai_generate_result";
   roomId: string;
   payload: {
     shape?: any;
     shapeId?: string;
     timestamp?: number;
     message?: string;
+    roomId?: string;
+    state?: string;
+    kind?: string;
+    userName?: string;
+    count?: number;
   };
+}
+
+// Rate limiter for AI notifications: max 10 per minute per socket
+const aiNotifyTimestamps: Map<WebSocket, number[]> = new Map();
+function isAiNotifyRateLimited(ws: WebSocket): boolean {
+  const now = Date.now();
+  const cutoff = now - 60_000;
+  let timestamps = aiNotifyTimestamps.get(ws);
+  if (!timestamps) {
+    timestamps = [];
+    aiNotifyTimestamps.set(ws, timestamps);
+  }
+  // Prune old entries
+  while (timestamps.length > 0 && timestamps[0]! < cutoff) {
+    timestamps.shift();
+  }
+  if (timestamps.length >= 10) {
+    return true;
+  }
+  timestamps.push(now);
+  return false;
 }
 
 wss.on("connection", (ws: WebSocket, request) => {
@@ -414,6 +450,82 @@ wss.on("connection", (ws: WebSocket, request) => {
           }
           break;
 
+        case "ai_status": {
+          // Notification only: relay to other sockets in the same room
+          // Verify sender has joined the room
+          const aiStatusRoom = wsToRoom.get(ws);
+          if (!aiStatusRoom || aiStatusRoom !== roomId) {
+            break; // silently ignore if not joined
+          }
+          if (isAiNotifyRateLimited(ws)) {
+            break; // rate limited
+          }
+          // Validate payload
+          const aiState = payload.state;
+          const aiKind = payload.kind;
+          if (
+            typeof aiState !== "string" ||
+            !["started", "done", "error"].includes(aiState) ||
+            typeof aiKind !== "string" ||
+            !["generate", "summarize"].includes(aiKind)
+          ) {
+            break;
+          }
+          if (rooms[roomId]) {
+            rooms[roomId].forEach((client) => {
+              if (client !== ws && client.readyState === WebSocket.OPEN) {
+                client.send(
+                  JSON.stringify({
+                    type: "ai_status",
+                    roomId,
+                    name,
+                    payload: {
+                      roomId: payload.roomId,
+                      state: aiState,
+                      kind: aiKind,
+                      userName: payload.userName || name || "Someone",
+                    },
+                  })
+                );
+              }
+            });
+          }
+          break;
+        }
+
+        case "ai_generate_result": {
+          // Notification only: relay shape count to other sockets
+          const aiGenRoom = wsToRoom.get(ws);
+          if (!aiGenRoom || aiGenRoom !== roomId) {
+            break;
+          }
+          if (isAiNotifyRateLimited(ws)) {
+            break;
+          }
+          const shapeCount = payload.count;
+          if (typeof shapeCount !== "number" || shapeCount < 0) {
+            break;
+          }
+          if (rooms[roomId]) {
+            rooms[roomId].forEach((client) => {
+              if (client !== ws && client.readyState === WebSocket.OPEN) {
+                client.send(
+                  JSON.stringify({
+                    type: "ai_generate_result",
+                    roomId,
+                    name,
+                    payload: {
+                      roomId: payload.roomId,
+                      count: shapeCount,
+                    },
+                  })
+                );
+              }
+            });
+          }
+          break;
+        }
+
         default:
           ws.send(
             JSON.stringify({
@@ -448,6 +560,7 @@ wss.on("connection", (ws: WebSocket, request) => {
     rooms[roomId] = rooms[roomId].filter((client) => client !== ws);
     roomUsers[roomId]?.delete(ws);
     wsToRoom.delete(ws);
+    aiNotifyTimestamps.delete(ws);
 
     if (rooms[roomId].length === 0) {
       delete rooms[roomId];

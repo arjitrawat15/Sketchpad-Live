@@ -39,6 +39,8 @@ class Settings(BaseSettings):
         le=1.0,
         validation_alias="RAG_MIN_SIMILARITY",
     )
+    redis_url: str = Field(default="redis://redis:6379/0", validation_alias="REDIS_URL")
+    ai_queue_mode: str = Field(default="redis", validation_alias="AI_QUEUE_MODE")
     log_level: str = Field(default="info", validation_alias="LOG_LEVEL")
     port: int = Field(default=8000, ge=1, le=65535, validation_alias="PORT")
 
